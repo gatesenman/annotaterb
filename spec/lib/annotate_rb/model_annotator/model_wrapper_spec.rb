@@ -194,6 +194,60 @@ RSpec.describe AnnotateRb::ModelAnnotator::ModelWrapper do
         expect(subject["name"]).to be_nil
       end
     end
+
+    context "when an ignored column is loaded from the schema" do
+      # Active Record omits ignored columns from Model#column_defaults and
+      # columns_hash. load_columns_from_schema still lists them from the
+      # schema cache, so their defaults must come from the column itself.
+      let(:archived_column) { mock_column("archived", :boolean, default: "false", null: false) }
+      let(:klass) do
+        mock_class(:projects, :id, [id_column, count_column, name_column, archived_column])
+      end
+
+      before do
+        identity = double("IdentityCastType")
+        allow(identity).to receive(:deserialize) { |value| (value == "false") ? false : value }
+        allow(archived_column).to receive(:cast_type).and_return(identity)
+        allow(klass).to receive(:column_defaults).and_return(
+          "id" => nil, "count" => 0, "name" => "guest"
+        )
+        allow(klass).to receive(:columns_hash).and_return(
+          "id" => id_column, "count" => count_column, "name" => name_column
+        )
+      end
+
+      it "returns the schema default, not nil" do
+        expect(subject["archived"]).to eq(false)
+        expect(subject).to include("id" => nil, "count" => 0, "name" => "guest")
+      end
+
+      context "when the ignored column uses a default function" do
+        let(:archived_column) { mock_column("archived", :string, default: "gen_random_uuid()", default_function: "gen_random_uuid()") }
+
+        before do
+          allow(archived_column).to receive(:cast_type).and_return(double("IdentityCastType", deserialize: "unused"))
+        end
+
+        it "returns nil for that column" do
+          expect(subject["archived"]).to be_nil
+        end
+      end
+
+      context "when the ignored column is backed by an enum" do
+        let(:archived_column) { mock_column("status", :integer, default: 0) }
+
+        before do
+          identity = double("IdentityCastType")
+          allow(identity).to receive(:deserialize) { |value| value }
+          allow(archived_column).to receive(:cast_type).and_return(identity)
+          allow(klass).to receive(:defined_enums).and_return("status" => {"active" => 0})
+        end
+
+        it "returns the enum label" do
+          expect(subject["status"]).to eq("active")
+        end
+      end
+    end
   end
 
   describe "#max_schema_info_width" do
